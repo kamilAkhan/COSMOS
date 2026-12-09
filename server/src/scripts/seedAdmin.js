@@ -2,8 +2,6 @@ import 'dotenv/config';
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 import User from '../models/User.js';
-import dns from 'node:dns';
-dns.setServers(['8.8.8.8', '1.1.1.1']);
 await mongoose.connect(process.env.MONGODB_URI);
 const email=(process.env.ADMIN_EMAIL||'admin@cosmosjournal.in').toLowerCase();
 const password=process.env.ADMIN_PASSWORD;

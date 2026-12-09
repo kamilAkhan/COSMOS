@@ -2,7 +2,7 @@ import {depositToCrossref} from '../services/crossref.js';
 import Submission from '../models/Submission.js';
 import Issue from '../models/Issue.js';
 import User from '../models/User.js';
-import Archive from '../models/Archive.js';
+import LegacyArchive from '../models/LegacyArchive.js';
 import fs from 'fs';
 import path from 'path';
 
@@ -56,6 +56,35 @@ export async function updateStatus(req,res){
  if(!item)return res.status(404).json({message:'Submission not found'});
  res.json({submission:item});
 }
+
+export async function adminCreateSubmission(req,res){
+ try{
+  const {title,abstract,keywords,articleType,authorName,authorEmail,institution}=req.body;
+  if(!title||!abstract||!req.file)return res.status(400).json({message:'Title, abstract and manuscript file are required'});
+  const authors=authorName?[{name:authorName,email:authorEmail||'',institution:institution||''}]:[{name:req.user.name,email:req.user.email,institution:req.user.institution||''}];
+  const item=await Submission.create({title,abstract,keywords:(keywords||'').split(',').map(x=>x.trim()).filter(Boolean),articleType,authors,correspondingAuthor:req.user._id,fileName:req.file.originalname,filePath:req.file.filename,status:'Submitted'});
+  res.status(201).json({submission:item});
+ }catch(e){res.status(500).json({message:'Could not add manuscript'});}
+}
+export async function publicLegacyArchives(req,res){
+ const archives=await LegacyArchive.find().sort({createdAt:-1}).select('-filePath');
+ res.json({archives});
+}
+export async function createLegacyArchive(req,res){
+ try{
+  if(!req.file)return res.status(400).json({message:'Please select a PDF file'});
+  const archive=await LegacyArchive.create({title:req.body.title||'Previous COSMOS Volumes and Issues',yearLabel:req.body.yearLabel||'Before 2025',description:req.body.description||'',fileName:req.file.originalname,filePath:req.file.filename,uploadedBy:req.user._id});
+  res.status(201).json({archive:{_id:archive._id,title:archive.title,yearLabel:archive.yearLabel,fileName:archive.fileName,createdAt:archive.createdAt}});
+ }catch(e){res.status(500).json({message:'Could not save archive PDF'});}
+}
+export async function downloadLegacyArchive(req,res){
+ const archive=await LegacyArchive.findById(req.params.id);
+ if(!archive)return res.status(404).json({message:'Archive PDF not found'});
+ const file=path.resolve('uploads',archive.filePath);
+ if(!fs.existsSync(file))return res.status(404).json({message:'Archive file is unavailable'});
+ res.download(file,archive.fileName||'cosmos-previous-issues.pdf');
+}
+
 export async function createIssue(req,res){
  try{const issue=await Issue.create(req.body);res.status(201).json({issue});}
  catch{res.status(400).json({message:'Issue could not be created. Check volume, issue and year.'});}
@@ -111,26 +140,4 @@ export async function depositDoi(req,res){
   item.doi=result.doi;await item.save();
   res.json({message:'Crossref deposit submitted',doi:result.doi,resource:result.resource,crossrefResponse:result.response});
  }catch(e){res.status(400).json({message:e.message||'Crossref deposit failed'});}
-}
-
-
-export async function publicArchives(req,res){
- const archives=await Archive.find().sort({yearTo:-1,yearFrom:-1,createdAt:-1});
- const protocol=(req.get('x-forwarded-proto')||req.protocol).split(',')[0].trim();
- res.json({archives:archives.map(a=>({ ...a.toObject(),fileUrl:`${protocol}://${req.get('host')}/uploads/archives/${a.filePath}` }))});
-}
-export async function createArchive(req,res){
- try{
-  const {title,yearFrom,yearTo,description=''}=req.body;
-  const from=Number(yearFrom),to=Number(yearTo);
-  if(!title||!req.file||!Number.isInteger(from)||!Number.isInteger(to)||from<1900||to>2024||from>to)return res.status(400).json({message:'Provide a title, a PDF and a valid year range ending no later than 2024'});
-  const archive=await Archive.create({title,yearFrom:from,yearTo:to,description,fileName:req.file.originalname,filePath:req.file.filename});
-  res.status(201).json({archive});
- }catch(e){res.status(500).json({message:'Could not save historical archive'});}
-}
-export async function deleteArchive(req,res){
- const archive=await Archive.findByIdAndDelete(req.params.id);
- if(!archive)return res.status(404).json({message:'Archive not found'});
- const file=path.resolve('uploads','archives',archive.filePath);if(fs.existsSync(file))fs.unlinkSync(file);
- res.json({message:'Archive deleted'});
 }
